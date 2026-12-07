@@ -71,6 +71,12 @@ DAFTAR_PEMINJAMAN = [
 ]
 
 
+def _kunci_alami(teks):
+    """Kunci urut yang membaca angka sebagai angka (Rak A2 sebelum Rak A10)."""
+    bagian = re.split(r"(\d+)", str(teks).casefold(), flags=re.ASCII)
+    return [int(isi) if indeks % 2 else isi for indeks, isi in enumerate(bagian)]
+
+
 def _cocok_kata_kunci(buku, kata_kunci):
     """Cek kata kunci pada kode, judul, tahun, dan lokasi rak."""
     kata_kunci = kata_kunci.strip().casefold()
@@ -118,8 +124,11 @@ def cari_buku_di_rak(daftar_buku, lokasi_rak, kata_kunci):
 
 def cari_rentang_tahun(daftar_buku, tahun_awal, tahun_akhir):
     """Cari buku dengan tahun terbit di antara kedua batas, inklusif."""
-    tahun_awal = int(tahun_awal)
-    tahun_akhir = int(tahun_akhir)
+    try:
+        tahun_awal = int(tahun_awal)
+        tahun_akhir = int(tahun_akhir)
+    except (TypeError, ValueError):
+        raise ValueError("Tahun harus berupa angka, misalnya 2020.") from None
     if tahun_awal > tahun_akhir:
         raise ValueError("Tahun awal tidak boleh lebih besar dari tahun akhir.")
     return [
@@ -131,12 +140,19 @@ def cari_rentang_tahun(daftar_buku, tahun_awal, tahun_akhir):
 
 def _baca_periode(periode):
     """Validasi periode dan kembalikan jenis serta nilainya."""
-    if re.fullmatch(r"\d{2}/\d{2}/\d{4}", periode):
-        return "hari", datetime.strptime(periode, "%d/%m/%Y")
-    if re.fullmatch(r"\d{2}/\d{4}", periode):
-        return "bulan", datetime.strptime(periode, "%m/%Y")
-    if re.fullmatch(r"\d{4}", periode):
-        return "tahun", datetime.strptime(periode, "%Y")
+    format_dikenal = (
+        ("hari", r"\d{2}/\d{2}/\d{4}", "%d/%m/%Y"),
+        ("bulan", r"\d{2}/\d{4}", "%m/%Y"),
+        ("tahun", r"\d{4}", "%Y"),
+    )
+    for jenis, pola, format_waktu in format_dikenal:
+        if re.fullmatch(pola, periode, flags=re.ASCII):
+            try:
+                return jenis, datetime.strptime(periode, format_waktu)
+            except ValueError:
+                raise ValueError(
+                    "Periode '" + periode + "' bukan tanggal yang valid."
+                ) from None
     raise ValueError("Format periode harus DD/MM/YYYY, MM/YYYY, atau YYYY.")
 
 
@@ -146,33 +162,47 @@ def filter_peminjaman_periode(daftar_peminjaman, periode):
     hasil = []
 
     for peminjaman in daftar_peminjaman:
-        tanggal = datetime.strptime(
-            peminjaman["tanggal_pinjam"], "%d/%m/%Y"
-        )
-        if jenis == "hari" and tanggal.date() == nilai.date():
-            hasil.append(peminjaman)
-        elif jenis == "bulan" and (
-            tanggal.month == nilai.month and tanggal.year == nilai.year
-        ):
-            hasil.append(peminjaman)
-        elif jenis == "tahun" and tanggal.year == nilai.year:
+        try:
+            tanggal = datetime.strptime(
+                peminjaman["tanggal_pinjam"], "%d/%m/%Y"
+            )
+        except ValueError:
+            raise ValueError(
+                "Tanggal pinjam pada data "
+                + str(peminjaman.get("kode_buku", "?"))
+                + " tidak valid (harus DD/MM/YYYY)."
+            ) from None
+
+        if jenis == "hari":
+            cocok = tanggal.date() == nilai.date()
+        elif jenis == "bulan":
+            cocok = (tanggal.year, tanggal.month) == (nilai.year, nilai.month)
+        else:
+            cocok = tanggal.year == nilai.year
+
+        if cocok:
             hasil.append(peminjaman)
     return hasil
 
 
 def saran_judul_mirip(daftar_buku, kata_kunci, batas=3):
     """Berikan judul yang mungkin dimaksud untuk kata kunci yang salah ketik."""
-    kata_kunci = kata_kunci.strip().casefold()
-    if not kata_kunci:
+    kata_dicari = re.findall(r"\w+", kata_kunci.casefold())
+    if not kata_dicari:
         return []
 
     kandidat = []
     for buku in daftar_buku:
         judul = str(buku["judul"])
         kata_judul = re.findall(r"\w+", judul.casefold())
+        # default=0 mencegah error jika judul tidak punya satu pun kata.
         kemiripan = max(
-            SequenceMatcher(None, kata_kunci, kata).ratio()
-            for kata in kata_judul
+            (
+                SequenceMatcher(None, dicari, kata).ratio()
+                for dicari in kata_dicari
+                for kata in kata_judul
+            ),
+            default=0,
         )
         if kemiripan >= 0.6:
             kandidat.append((kemiripan, judul))
@@ -189,8 +219,8 @@ def cari_buku_dengan_saran(daftar_buku, kata_kunci):
 
 
 def urut_judul_az(daftar_buku):
-    """Urutkan judul dari A sampai Z."""
-    return sorted(daftar_buku, key=lambda buku: buku["judul"].casefold())
+    """Urutkan judul dari A sampai Z (angka dibaca sebagai angka)."""
+    return sorted(daftar_buku, key=lambda buku: _kunci_alami(buku["judul"]))
 
 
 def urut_tahun_terbaru(daftar_buku):
@@ -212,10 +242,10 @@ def urut_gabungan(daftar_buku):
     return sorted(
         daftar_buku,
         key=lambda buku: (
-            str(buku["rak"]).casefold(),
+            _kunci_alami(buku["rak"]),
             0 if str(buku["stok"]).upper() == "READY" else 1,
             -int(buku["tahun"]),
-            str(buku["judul"]).casefold(),
+            _kunci_alami(buku["judul"]),
         ),
     )
 
@@ -358,6 +388,9 @@ def jalankan_demo():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--menu":
-        menu_interaktif(DAFTAR_BUKU, DAFTAR_PEMINJAMAN)
+        try:
+            menu_interaktif(DAFTAR_BUKU, DAFTAR_PEMINJAMAN)
+        except (EOFError, KeyboardInterrupt):
+            print("\nMenu dihentikan.")
     else:
         jalankan_demo()
