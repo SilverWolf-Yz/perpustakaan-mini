@@ -1,4 +1,5 @@
-# Baca data dari file txt ke list (lewati baris rusak)
+# Baca data dari file txt ke list (melewati baris rusak)
+
 def muat_data(nama_file, jumlah_kolom):
     data = []
     try:
