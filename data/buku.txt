@@ -1,0 +1,10 @@
+BK001|Laskar Pelangi|Andrea Hirata|2005|5|Tersedia
+BK002|Bumi Manusia|Pramoedya Ananta Toer|1980|0|Dipinjam
+BK003|Filosofi Teras|Henry Manampiring|2018|3|Tersedia
+BK004|Negeri 5 Menara|Ahmad Fuadi|2009|2|Tersedia
+BK005|Cantik Itu Luka|Eka Kurniawan|2002|0|Dipinjam
+BK006|Atomic Habits|James Clear|2018|4|Tersedia
+BK007|Laut Bercerita|Leila S. Chudori|2017|1|Tersedia
+BK008|Pulang|Tere Liye|2015|0|Dipinjam
+BK009|Clean Code|Robert C. Martin|2008|3|Tersedia
+BK010|Seporsi Mie Ayam Sebelum Mati|Brian Khrisna|2025|2|Tersedia

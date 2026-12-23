@@ -1,0 +1,5 @@
+BK01|Raka Pratama|3|Dipinjam
+BK02|Sinta Maharani|7|Aktif
+BK03|Dimas Aditya|10|Dipinjam
+BK04|Nadia Putri|12|Kembali
+BK05|Bagus Santoso|5|Kembali
