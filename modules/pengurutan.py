@@ -1,396 +1,325 @@
-"""Fungsi pencarian dan pengurutan untuk katalog perpustakaan mini."""
+"""
+Perpustakaan Mini - Modul Pencarian & Pengurutan
+------------------------------------------------
+Fitur:
+  PENCARIAN
+    1. Cari berdasarkan judul / penulis / kategori (tidak peka huruf besar-kecil)
+    2. Cari multi-kata kunci (semua kata harus cocok)
+    3. Cari mirip / toleran typo (fuzzy search)
+    4. Cari ISBN dengan Binary Search
+    5. Filter gabungan (kategori, rentang tahun, hanya yang tersedia)
+  PENGURUTAN
+    6. Urutkan berdasarkan field apa saja (naik / turun)
+    7. Urutkan multi-kriteria (mis. kategori lalu tahun)
+    8. Algoritma manual: Bubble, Insertion, Merge, Quick Sort (untuk belajar)
+  TAMBAHAN
+    9. Pagination (tampil per halaman)
+   10. Riwayat pencarian
+   11. Statistik singkat koleksi
+"""
 
-from datetime import datetime
+from dataclasses import dataclass
 from difflib import SequenceMatcher
-import re
-import sys
 
 
-DAFTAR_BUKU = [
-    {
-        "kode": "BK-001",
-        "judul": "Belajar Python Dasar",
-        "tahun": 2021,
-        "rak": "Rak A1",
-        "stok": "READY",
-        "jumlah_eksemplar": 5,
-    },
-    {
-        "kode": "BK-002",
-        "judul": "Algoritma dan Pemrograman",
-        "tahun": 2019,
-        "rak": "Rak A2",
-        "stok": "DIPINJAM",
-        "jumlah_eksemplar": 2,
-    },
-    {
-        "kode": "BK-003",
-        "judul": "Panduan Python untuk Pemula",
-        "tahun": 2023,
-        "rak": "Rak B1",
-        "stok": "READY",
-        "jumlah_eksemplar": 3,
-    },
-    {
-        "kode": "BK-004",
-        "judul": "Cerita dari Nusantara",
-        "tahun": 2018,
-        "rak": "Rak A1",
-        "stok": "READY",
-        "jumlah_eksemplar": 4,
-    },
-    {
-        "kode": "BK-005",
-        "judul": "Dasar-Dasar Jaringan Komputer",
-        "tahun": 2022,
-        "rak": "Rak C1",
-        "stok": "DIPINJAM",
-        "jumlah_eksemplar": 1,
-    },
-]
+# ----------------------------------------------------------------------
+# Data
+# ----------------------------------------------------------------------
+@dataclass
+class Buku:
+    isbn: str
+    judul: str
+    penulis: str
+    tahun: int
+    kategori: str
+    tersedia: bool = True
 
-DAFTAR_PEMINJAMAN = [
-    {
-        "kode_buku": "BK-001",
-        "judul": "Belajar Python Dasar",
-        "nama_peminjam": "Andi",
-        "tanggal_pinjam": "05/01/2025",
-    },
-    {
-        "kode_buku": "BK-003",
-        "judul": "Panduan Python untuk Pemula",
-        "nama_peminjam": "Bunga",
-        "tanggal_pinjam": "18/02/2025",
-    },
-    {
-        "kode_buku": "BK-002",
-        "judul": "Algoritma dan Pemrograman",
-        "nama_peminjam": "Citra",
-        "tanggal_pinjam": "05/01/2024",
-    },
+    def __str__(self):
+        status = "Tersedia" if self.tersedia else "Dipinjam"
+        return (f"[{self.isbn}] {self.judul} - {self.penulis} "
+                f"({self.tahun}) | {self.kategori} | {status}")
+
+
+DATA_CONTOH = [
+    Buku("9786020000011", "Laskar Pelangi", "Andrea Hirata", 2005, "Novel", True),
+    Buku("9786020000028", "Bumi Manusia", "Pramoedya Ananta Toer", 1980, "Novel", False),
+    Buku("9786020000035", "Atomic Habits", "James Clear", 2018, "Pengembangan Diri", True),
+    Buku("9786020000042", "Filosofi Teras", "Henry Manampiring", 2018, "Pengembangan Diri", True),
+    Buku("9786020000059", "Python Crash Course", "Eric Matthes", 2019, "Teknologi", True),
+    Buku("9786020000066", "Clean Code", "Robert C. Martin", 2008, "Teknologi", False),
+    Buku("9786020000073", "Sapiens", "Yuval Noah Harari", 2011, "Sejarah", True),
+    Buku("9786020000080", "Negeri 5 Menara", "Ahmad Fuadi", 2009, "Novel", True),
+    Buku("9786020000097", "Algoritma dan Pemrograman", "Rinaldi Munir", 2016, "Teknologi", True),
+    Buku("9786020000103", "Sejarah Indonesia Modern", "M.C. Ricklefs", 2008, "Sejarah", True),
 ]
 
 
-def _kunci_alami(teks):
-    """Kunci urut yang membaca angka sebagai angka (Rak A2 sebelum Rak A10)."""
-    bagian = re.split(r"(\d+)", str(teks).casefold(), flags=re.ASCII)
-    return [int(isi) if indeks % 2 else isi for indeks, isi in enumerate(bagian)]
+# ----------------------------------------------------------------------
+# Pencarian
+# ----------------------------------------------------------------------
+class Pencarian:
+    def __init__(self, koleksi):
+        self.koleksi = koleksi
+        self.riwayat = []
 
+    def _catat(self, jenis, kata):
+        self.riwayat.append(f"{jenis}: {kata}")
 
-def _cocok_kata_kunci(buku, kata_kunci):
-    """Cek kata kunci pada kode, judul, tahun, dan lokasi rak."""
-    kata_kunci = kata_kunci.strip().casefold()
-    if not kata_kunci:
-        return False
+    # 1. Cari berdasarkan satu field (substring)
+    def cari(self, field, kata):
+        kata = kata.lower().strip()
+        self._catat(field, kata)
+        return [b for b in self.koleksi if kata in str(getattr(b, field)).lower()]
 
-    kolom_pencarian = ("kode", "judul", "tahun", "rak")
-    return any(
-        kata_kunci in str(buku.get(kolom, "")).casefold()
-        for kolom in kolom_pencarian
-    )
+    # 2. Multi-kata kunci: semua kata harus ada di judul/penulis/kategori
+    def cari_multi(self, kalimat):
+        kata_kunci = kalimat.lower().split()
+        self._catat("multi", kalimat)
+        hasil = []
+        for b in self.koleksi:
+            teks = f"{b.judul} {b.penulis} {b.kategori}".lower()
+            if all(k in teks for k in kata_kunci):
+                hasil.append(b)
+        return hasil
 
-
-def _sorot(teks, kata_kunci):
-    """Beri tanda kurung siku pada bagian teks yang cocok."""
-    teks = str(teks)
-    kata_kunci = kata_kunci.strip()
-    if not kata_kunci:
-        return teks
-    pola = re.compile(re.escape(kata_kunci), re.IGNORECASE)
-    return pola.sub(lambda cocok: "[" + cocok.group(0) + "]", teks)
-
-
-def cari_buku(daftar_buku, kata_kunci):
-    """Cari buku berdasarkan kode, judul, tahun terbit, atau lokasi rak."""
-    return [
-        buku
-        for buku in daftar_buku
-        if _cocok_kata_kunci(buku, kata_kunci)
-    ]
-
-
-def cari_buku_di_rak(daftar_buku, lokasi_rak, kata_kunci):
-    """Cari kata kunci hanya pada buku di lokasi rak yang dipilih."""
-    lokasi_rak = lokasi_rak.strip().casefold()
-    if not lokasi_rak:
-        return []
-    return [
-        buku
-        for buku in daftar_buku
-        if lokasi_rak in str(buku.get("rak", "")).casefold()
-        and _cocok_kata_kunci(buku, kata_kunci)
-    ]
-
-
-def cari_rentang_tahun(daftar_buku, tahun_awal, tahun_akhir):
-    """Cari buku dengan tahun terbit di antara kedua batas, inklusif."""
-    try:
-        tahun_awal = int(tahun_awal)
-        tahun_akhir = int(tahun_akhir)
-    except (TypeError, ValueError):
-        raise ValueError("Tahun harus berupa angka, misalnya 2020.") from None
-    if tahun_awal > tahun_akhir:
-        raise ValueError("Tahun awal tidak boleh lebih besar dari tahun akhir.")
-    return [
-        buku
-        for buku in daftar_buku
-        if tahun_awal <= int(buku["tahun"]) <= tahun_akhir
-    ]
-
-
-def _baca_periode(periode):
-    """Validasi periode dan kembalikan jenis serta nilainya."""
-    format_dikenal = (
-        ("hari", r"\d{2}/\d{2}/\d{4}", "%d/%m/%Y"),
-        ("bulan", r"\d{2}/\d{4}", "%m/%Y"),
-        ("tahun", r"\d{4}", "%Y"),
-    )
-    for jenis, pola, format_waktu in format_dikenal:
-        if re.fullmatch(pola, periode, flags=re.ASCII):
-            try:
-                return jenis, datetime.strptime(periode, format_waktu)
-            except ValueError:
-                raise ValueError(
-                    "Periode '" + periode + "' bukan tanggal yang valid."
-                ) from None
-    raise ValueError("Format periode harus DD/MM/YYYY, MM/YYYY, atau YYYY.")
-
-
-def filter_peminjaman_periode(daftar_peminjaman, periode):
-    """Filter peminjaman berdasarkan tanggal, bulan, atau tahun peminjaman."""
-    jenis, nilai = _baca_periode(periode.strip())
-    hasil = []
-
-    for peminjaman in daftar_peminjaman:
-        try:
-            tanggal = datetime.strptime(
-                peminjaman["tanggal_pinjam"], "%d/%m/%Y"
+    # 3. Fuzzy search: toleran salah ketik, diurutkan dari paling mirip
+    def cari_mirip(self, kata, ambang=0.6):
+        kata = kata.lower().strip()
+        self._catat("mirip", kata)
+        hasil = []
+        for b in self.koleksi:
+            skor = max(
+                SequenceMatcher(None, kata, b.judul.lower()).ratio(),
+                SequenceMatcher(None, kata, b.penulis.lower()).ratio(),
+                # cocok juga jika kata ada sebagai potongan judul
+                1.0 if kata in b.judul.lower() else 0.0,
             )
-        except ValueError:
-            raise ValueError(
-                "Tanggal pinjam pada data "
-                + str(peminjaman.get("kode_buku", "?"))
-                + " tidak valid (harus DD/MM/YYYY)."
-            ) from None
+            if skor >= ambang:
+                hasil.append((skor, b))
+        hasil.sort(key=lambda x: x[0], reverse=True)
+        return [b for _, b in hasil]
 
-        if jenis == "hari":
-            cocok = tanggal.date() == nilai.date()
-        elif jenis == "bulan":
-            cocok = (tanggal.year, tanggal.month) == (nilai.year, nilai.month)
-        else:
-            cocok = tanggal.year == nilai.year
-
-        if cocok:
-            hasil.append(peminjaman)
-    return hasil
-
-
-def saran_judul_mirip(daftar_buku, kata_kunci, batas=3):
-    """Berikan judul yang mungkin dimaksud untuk kata kunci yang salah ketik."""
-    kata_dicari = re.findall(r"\w+", kata_kunci.casefold())
-    if not kata_dicari:
-        return []
-
-    kandidat = []
-    for buku in daftar_buku:
-        judul = str(buku["judul"])
-        kata_judul = re.findall(r"\w+", judul.casefold())
-        # default=0 mencegah error jika judul tidak punya satu pun kata.
-        kemiripan = max(
-            (
-                SequenceMatcher(None, dicari, kata).ratio()
-                for dicari in kata_dicari
-                for kata in kata_judul
-            ),
-            default=0,
-        )
-        if kemiripan >= 0.6:
-            kandidat.append((kemiripan, judul))
-
-    kandidat.sort(key=lambda item: (-item[0], item[1].casefold()))
-    return [judul for _, judul in kandidat[:batas]]
-
-
-def cari_buku_dengan_saran(daftar_buku, kata_kunci):
-    """Kembalikan hasil pencarian dan saran judul jika tidak ada hasil."""
-    hasil = cari_buku(daftar_buku, kata_kunci)
-    saran = [] if hasil else saran_judul_mirip(daftar_buku, kata_kunci)
-    return hasil, saran
-
-
-def urut_judul_az(daftar_buku):
-    """Urutkan judul dari A sampai Z (angka dibaca sebagai angka)."""
-    return sorted(daftar_buku, key=lambda buku: _kunci_alami(buku["judul"]))
-
-
-def urut_tahun_terbaru(daftar_buku):
-    """Urutkan tahun terbit dari yang terbaru."""
-    return sorted(daftar_buku, key=lambda buku: int(buku["tahun"]), reverse=True)
-
-
-def urut_jumlah_eksemplar(daftar_buku):
-    """Urutkan jumlah eksemplar dari yang terbanyak."""
-    return sorted(
-        daftar_buku,
-        key=lambda buku: int(buku["jumlah_eksemplar"]),
-        reverse=True,
-    )
-
-
-def urut_gabungan(daftar_buku):
-    """Urutkan rak A-Z, READY lebih dulu, tahun terbaru, lalu judul A-Z."""
-    return sorted(
-        daftar_buku,
-        key=lambda buku: (
-            _kunci_alami(buku["rak"]),
-            0 if str(buku["stok"]).upper() == "READY" else 1,
-            -int(buku["tahun"]),
-            _kunci_alami(buku["judul"]),
-        ),
-    )
-
-
-def tampilkan_buku(daftar_buku, kata_kunci=""):
-    """Tampilkan daftar buku; kata kunci yang cocok diberi tanda [ ]."""
-    if not daftar_buku:
-        print("Tidak ada buku yang ditemukan.")
-        return
-
-    for buku in daftar_buku:
-        print(
-            "- {kode} | {judul} | {tahun} | {rak} | "
-            "Stok: {stok} | Eksemplar: {jumlah}".format(
-                kode=_sorot(buku["kode"], kata_kunci),
-                judul=_sorot(buku["judul"], kata_kunci),
-                tahun=_sorot(buku["tahun"], kata_kunci),
-                rak=_sorot(buku["rak"], kata_kunci),
-                stok=buku["stok"],
-                jumlah=buku["jumlah_eksemplar"],
-            )
-        )
-
-
-def tampilkan_peminjaman(daftar_peminjaman):
-    """Tampilkan daftar peminjaman."""
-    if not daftar_peminjaman:
-        print("Tidak ada peminjaman pada periode tersebut.")
-        return
-
-    for peminjaman in daftar_peminjaman:
-        print(
-            "- {tanggal} | {kode} | {judul} | Peminjam: {nama}".format(
-                tanggal=peminjaman["tanggal_pinjam"],
-                kode=peminjaman["kode_buku"],
-                judul=peminjaman["judul"],
-                nama=peminjaman["nama_peminjam"],
-            )
-        )
-
-
-def menu_interaktif(daftar_buku, daftar_peminjaman):
-    """Tampilkan menu pencarian dan pengurutan untuk penggunaan interaktif."""
-    while True:
-        print(
-            "\n=== MENU PENCARIAN & PENGURUTAN ===\n"
-            "1. Cari buku serbaguna\n"
-            "2. Cari buku berdasarkan rak dan kata kunci\n"
-            "3. Cari buku berdasarkan rentang tahun\n"
-            "4. Filter peminjaman berdasarkan periode\n"
-            "5. Urutkan judul A-Z\n"
-            "6. Urutkan tahun terbaru\n"
-            "7. Urutkan jumlah eksemplar terbanyak\n"
-            "8. Urutkan gabungan\n"
-            "0. Keluar"
-        )
-        pilihan = input("Pilih menu: ").strip()
-
-        try:
-            if pilihan == "1":
-                kata_kunci = input("Masukkan kata kunci: ")
-                hasil, saran = cari_buku_dengan_saran(
-                    daftar_buku, kata_kunci
-                )
-                tampilkan_buku(hasil, kata_kunci)
-                if saran:
-                    print("Mungkin yang Anda maksud: " + ", ".join(saran))
-            elif pilihan == "2":
-                rak = input("Masukkan lokasi rak, misalnya Rak A: ")
-                kata_kunci = input("Masukkan kata kunci: ")
-                tampilkan_buku(
-                    cari_buku_di_rak(daftar_buku, rak, kata_kunci),
-                    kata_kunci,
-                )
-            elif pilihan == "3":
-                awal = input("Masukkan tahun awal: ")
-                akhir = input("Masukkan tahun akhir: ")
-                tampilkan_buku(cari_rentang_tahun(daftar_buku, awal, akhir))
-            elif pilihan == "4":
-                periode = input("Masukkan periode (DD/MM/YYYY, MM/YYYY, YYYY): ")
-                tampilkan_peminjaman(
-                    filter_peminjaman_periode(daftar_peminjaman, periode)
-                )
-            elif pilihan == "5":
-                tampilkan_buku(urut_judul_az(daftar_buku))
-            elif pilihan == "6":
-                tampilkan_buku(urut_tahun_terbaru(daftar_buku))
-            elif pilihan == "7":
-                tampilkan_buku(urut_jumlah_eksemplar(daftar_buku))
-            elif pilihan == "8":
-                tampilkan_buku(urut_gabungan(daftar_buku))
-            elif pilihan == "0":
-                print("Menu selesai.")
-                break
+    # 4. Binary search ISBN (koleksi akan diurutkan dulu berdasarkan ISBN)
+    def cari_isbn(self, isbn):
+        self._catat("isbn", isbn)
+        data = sorted(self.koleksi, key=lambda b: b.isbn)
+        kiri, kanan = 0, len(data) - 1
+        while kiri <= kanan:
+            tengah = (kiri + kanan) // 2
+            if data[tengah].isbn == isbn:
+                return data[tengah]
+            if data[tengah].isbn < isbn:
+                kiri = tengah + 1
             else:
-                print("Pilihan tidak tersedia. Silakan pilih lagi.")
-        except ValueError as kesalahan:
-            print("Input tidak valid: " + str(kesalahan))
+                kanan = tengah - 1
+        return None
+
+    # 5. Filter gabungan
+    def filter(self, kategori=None, tahun_min=None, tahun_max=None, hanya_tersedia=False):
+        self._catat("filter", f"{kategori}, {tahun_min}-{tahun_max}, tersedia={hanya_tersedia}")
+        hasil = self.koleksi
+        if kategori:
+            hasil = [b for b in hasil if b.kategori.lower() == kategori.lower()]
+        if tahun_min is not None:
+            hasil = [b for b in hasil if b.tahun >= tahun_min]
+        if tahun_max is not None:
+            hasil = [b for b in hasil if b.tahun <= tahun_max]
+        if hanya_tersedia:
+            hasil = [b for b in hasil if b.tersedia]
+        return hasil
 
 
-def jalankan_demo():
-    """Jalankan contoh semua fitur dengan data yang tersedia di file ini."""
-    print("=== DEMO PENCARIAN BUKU SERBAGUNA ===")
-    for kata_kunci in ("Python", "BK-003", "2021", "A1"):
-        print("\nKata kunci:", kata_kunci)
-        tampilkan_buku(cari_buku(DAFTAR_BUKU, kata_kunci), kata_kunci)
+# ----------------------------------------------------------------------
+# Pengurutan
+# ----------------------------------------------------------------------
+class Pengurutan:
+    FIELD_VALID = ("judul", "penulis", "tahun", "kategori", "isbn")
 
-    print("\n=== DEMO PENCARIAN BERDASARKAN RAK + KATA KUNCI ===")
-    tampilkan_buku(
-        cari_buku_di_rak(DAFTAR_BUKU, "Rak A", "Python"), "Python"
-    )
-
-    print("\n=== DEMO PENCARIAN RENTANG TAHUN (2019-2022) ===")
-    tampilkan_buku(cari_rentang_tahun(DAFTAR_BUKU, 2019, 2022))
-
-    print("\n=== DEMO FILTER PEMINJAMAN BERDASARKAN PERIODE ===")
-    for periode in ("05/01/2025", "02/2025", "2024"):
-        print("\nPeriode:", periode)
-        tampilkan_peminjaman(
-            filter_peminjaman_periode(DAFTAR_PEMINJAMAN, periode)
+    # 6. Urut berdasarkan satu field
+    @staticmethod
+    def urutkan(koleksi, field="judul", turun=False):
+        if field not in Pengurutan.FIELD_VALID:
+            raise ValueError(f"Field harus salah satu dari {Pengurutan.FIELD_VALID}")
+        return sorted(
+            koleksi,
+            key=lambda b: str(getattr(b, field)).lower()
+            if isinstance(getattr(b, field), str) else getattr(b, field),
+            reverse=turun,
         )
 
-    print("\n=== DEMO SARAN JUDUL UNTUK SALAH KETIK ===")
-    kata_kunci = "Pythn"
-    hasil, saran = cari_buku_dengan_saran(DAFTAR_BUKU, kata_kunci)
-    tampilkan_buku(hasil, kata_kunci)
-    if saran:
-        print("Mungkin yang Anda maksud: " + ", ".join(saran))
+    # 7. Urut multi-kriteria, mis. [("kategori", False), ("tahun", True)]
+    @staticmethod
+    def urutkan_multi(koleksi, kriteria):
+        hasil = list(koleksi)
+        # sort stabil: urutkan dari kriteria paling akhir ke paling awal
+        for field, turun in reversed(kriteria):
+            hasil = Pengurutan.urutkan(hasil, field, turun)
+        return hasil
 
-    fitur_pengurutan = (
-        ("Judul A-Z", urut_judul_az),
-        ("Tahun terbaru ke terlama", urut_tahun_terbaru),
-        ("Jumlah eksemplar terbanyak", urut_jumlah_eksemplar),
-        ("Gabungan", urut_gabungan),
-    )
-    for nama, fungsi_urut in fitur_pengurutan:
-        print("\n=== DEMO PENGURUTAN: " + nama + " ===")
-        tampilkan_buku(fungsi_urut(DAFTAR_BUKU))
+    # 8. Algoritma manual (key = fungsi pengambil nilai)
+    @staticmethod
+    def bubble_sort(data, key):
+        a = list(data)
+        n = len(a)
+        for i in range(n):
+            tukar = False
+            for j in range(n - i - 1):
+                if key(a[j]) > key(a[j + 1]):
+                    a[j], a[j + 1] = a[j + 1], a[j]
+                    tukar = True
+            if not tukar:
+                break
+        return a
+
+    @staticmethod
+    def insertion_sort(data, key):
+        a = list(data)
+        for i in range(1, len(a)):
+            sisip = a[i]
+            j = i - 1
+            while j >= 0 and key(a[j]) > key(sisip):
+                a[j + 1] = a[j]
+                j -= 1
+            a[j + 1] = sisip
+        return a
+
+    @staticmethod
+    def merge_sort(data, key):
+        if len(data) <= 1:
+            return list(data)
+        tengah = len(data) // 2
+        kiri = Pengurutan.merge_sort(data[:tengah], key)
+        kanan = Pengurutan.merge_sort(data[tengah:], key)
+        hasil, i, j = [], 0, 0
+        while i < len(kiri) and j < len(kanan):
+            if key(kiri[i]) <= key(kanan[j]):
+                hasil.append(kiri[i]); i += 1
+            else:
+                hasil.append(kanan[j]); j += 1
+        return hasil + kiri[i:] + kanan[j:]
+
+    @staticmethod
+    def quick_sort(data, key):
+        if len(data) <= 1:
+            return list(data)
+        pivot = key(data[len(data) // 2])
+        kecil = [x for x in data if key(x) < pivot]
+        sama = [x for x in data if key(x) == pivot]
+        besar = [x for x in data if key(x) > pivot]
+        return Pengurutan.quick_sort(kecil, key) + sama + Pengurutan.quick_sort(besar, key)
+
+
+# ----------------------------------------------------------------------
+# Tambahan: tampilan, pagination, statistik
+# ----------------------------------------------------------------------
+def tampilkan(daftar, judul="Hasil"):
+    print(f"\n=== {judul} ({len(daftar)} buku) ===")
+    if not daftar:
+        print("  (tidak ada hasil)")
+    for i, b in enumerate(daftar, 1):
+        print(f"  {i}. {b}")
+
+
+def halaman(daftar, nomor=1, per_halaman=5):
+    """9. Pagination: ambil satu halaman dari daftar."""
+    total = max(1, -(-len(daftar) // per_halaman))  # pembulatan ke atas
+    nomor = min(max(1, nomor), total)
+    awal = (nomor - 1) * per_halaman
+    return daftar[awal:awal + per_halaman], nomor, total
+
+
+def statistik(koleksi):
+    """11. Ringkasan koleksi."""
+    kategori = {}
+    for b in koleksi:
+        kategori[b.kategori] = kategori.get(b.kategori, 0) + 1
+    print("\n=== Statistik Koleksi ===")
+    print(f"  Total buku    : {len(koleksi)}")
+    print(f"  Tersedia      : {sum(b.tersedia for b in koleksi)}")
+    print(f"  Dipinjam      : {sum(not b.tersedia for b in koleksi)}")
+    print(f"  Terbit tertua : {min(b.tahun for b in koleksi)}")
+    print(f"  Terbit terbaru: {max(b.tahun for b in koleksi)}")
+    for k, n in sorted(kategori.items()):
+        print(f"  - {k}: {n} buku")
+
+
+# ----------------------------------------------------------------------
+# Menu interaktif
+# ----------------------------------------------------------------------
+def menu():
+    koleksi = list(DATA_CONTOH)
+    cari = Pencarian(koleksi)
+    while True:
+        print("""
+===== PERPUSTAKAAN MINI: Pencarian & Pengurutan =====
+ 1. Cari judul           6. Urutkan (1 kriteria)
+ 2. Cari penulis         7. Urutkan (multi kriteria)
+ 3. Cari multi-kata      8. Bandingkan algoritma sort
+ 4. Cari mirip (typo)    9. Filter gabungan
+ 5. Cari ISBN (binary)  10. Riwayat pencarian
+11. Statistik            0. Keluar""")
+        pilih = input("Pilih menu: ").strip()
+
+        if pilih == "1":
+            tampilkan(cari.cari("judul", input("Judul: ")))
+        elif pilih == "2":
+            tampilkan(cari.cari("penulis", input("Penulis: ")))
+        elif pilih == "3":
+            tampilkan(cari.cari_multi(input("Kata kunci (pisah spasi): ")))
+        elif pilih == "4":
+            tampilkan(cari.cari_mirip(input("Kata (boleh typo): ")))
+        elif pilih == "5":
+            b = cari.cari_isbn(input("ISBN: ").strip())
+            print(f"\n  {b}" if b else "\n  ISBN tidak ditemukan.")
+        elif pilih == "6":
+            f = input(f"Urut berdasarkan {Pengurutan.FIELD_VALID}: ").strip()
+            turun = input("Turun? (y/n): ").strip().lower() == "y"
+            try:
+                hasil = Pengurutan.urutkan(koleksi, f, turun)
+            except ValueError as e:
+                print(" ", e)
+                continue
+            hal = 1
+            while True:
+                bagian, hal, total = halaman(hasil, hal, 5)
+                tampilkan(bagian, f"Urut {f} - halaman {hal}/{total}")
+                nav = input("[n]ext / [p]rev / [enter] selesai: ").strip().lower()
+                if nav == "n": hal += 1
+                elif nav == "p": hal -= 1
+                else: break
+        elif pilih == "7":
+            hasil = Pengurutan.urutkan_multi(koleksi, [("kategori", False), ("tahun", True)])
+            tampilkan(hasil, "Kategori (A-Z), lalu tahun (terbaru dulu)")
+        elif pilih == "8":
+            kunci = lambda b: b.tahun
+            for nama, fn in [("Bubble", Pengurutan.bubble_sort),
+                             ("Insertion", Pengurutan.insertion_sort),
+                             ("Merge", Pengurutan.merge_sort),
+                             ("Quick", Pengurutan.quick_sort)]:
+                tampilkan(fn(koleksi, kunci), f"{nama} Sort (berdasarkan tahun)")
+        elif pilih == "9":
+            kat = input("Kategori (kosong = semua): ").strip() or None
+            tmin = input("Tahun min (kosong = bebas): ").strip()
+            tmax = input("Tahun max (kosong = bebas): ").strip()
+            ada = input("Hanya yang tersedia? (y/n): ").strip().lower() == "y"
+            tampilkan(cari.filter(kat,
+                                  int(tmin) if tmin.isdigit() else None,
+                                  int(tmax) if tmax.isdigit() else None,
+                                  ada))
+        elif pilih == "10":
+            print("\n=== Riwayat Pencarian ===")
+            for i, r in enumerate(cari.riwayat, 1):
+                print(f"  {i}. {r}")
+            if not cari.riwayat:
+                print("  (kosong)")
+        elif pilih == "11":
+            statistik(koleksi)
+        elif pilih == "0":
+            print("Sampai jumpa!")
+            break
+        else:
+            print("Pilihan tidak valid.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "--menu":
-        try:
-            menu_interaktif(DAFTAR_BUKU, DAFTAR_PEMINJAMAN)
-        except (EOFError, KeyboardInterrupt):
-            print("\nMenu dihentikan.")
-    else:
-        jalankan_demo()
+    menu()
